@@ -658,19 +658,21 @@
 
     /* ===================== 房屋 / 成就 / 公会：一行 3 个按钮 ===================== */
     .row.mb-2:has(> #buttonHouseRoomsModal),
+    .row.mb-2:has(> #buttonLabyrinthUpgradesModal),
     .row.mb-2:has(> #buttonAchievementsModal),
-    .row.mb-2:has(> #buttonGuildCombatBuffsModal) {
+    .row.mb-2:has(> #buttonGuildBuffsModal) {
         display: contents;
     }
 
     #buttonHouseRoomsModal,
+    #buttonLabyrinthUpgradesModal,
     #buttonAchievementsModal,
-    #buttonGuildCombatBuffsModal {
+    #buttonGuildBuffsModal {
         display: inline-block;
-        width: 31.5%;
+        width: 23.5%;
         margin: 2px 0.25%;
         padding: 10px 4px;
-        font-size: 15px;
+        font-size: 14px;
     }
 
     /* ===================== 价格设置：标签 + 下拉 一行（两项各一行） ===================== */
@@ -1267,8 +1269,9 @@
 
     /* ===================== 7 个功能按钮：高度降为原来的 2/3 ===================== */
     #buttonHouseRoomsModal,
+    #buttonLabyrinthUpgradesModal,
     #buttonAchievementsModal,
-    #buttonGuildCombatBuffsModal,
+    #buttonGuildBuffsModal,
     #buttonGetPrices,
     #buttonEditPrices,
     #buttonPatchNotes,
@@ -1421,5 +1424,103 @@
         color: #adb5bd;
         background: rgba(173, 181, 189, 0.08);
         border-color: #adb5bd;
+    }
+}
+
+/* ==========================================================================
+   2026-12-24 官方新增组件的移动端适配
+   覆盖：模拟记录比较（按钮 + 弹窗）、迷宫升级弹窗、掉落物折叠
+   ========================================================================== */
+@media (max-width: 767.98px) {
+
+    /* 抑制 Bootstrap .row 负外边距造成的 12px 横向溢出（手机上会出现整页横向滚动条） */
+    html,
+    body {
+        overflow-x: hidden;
+    }
+
+    /* 记录比较入口：底栏上方右侧悬浮胶囊，只保留图标 + 计数 */
+    #buttonSimulationHistory {
+        position: fixed;
+        right: 12px;
+        bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+        z-index: 1031;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+        padding: 8px 12px;
+        border: 0;
+        border-radius: 999px;
+        background: #0d6efd;
+        color: #fff;
+        box-shadow: 0 4px 14px rgba(13, 110, 253, 0.35);
+        font-size: 13px;
+        line-height: 1;
+    }
+
+    #buttonSimulationHistory svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+    }
+
+    /* 隐藏"模拟记录比较"文字，只留图标与计数，避免遮挡页面 */
+    #buttonSimulationHistory>span[data-i18n] {
+        display: none !important;
+    }
+
+    #buttonSimulationHistory #historyCount {
+        min-width: 18px;
+        padding: 2px 5px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.28);
+        font-size: 12px;
+        text-align: center;
+    }
+
+    body.dark-mode #buttonSimulationHistory {
+        background: #3d5a80;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    }
+
+    /* 结果区"比较记录"按钮：占满一行 */
+    #buttonCompareRuns {
+        width: 100%;
+        margin-bottom: 8px;
+    }
+
+    /* 记录比较弹窗：小屏铺满，表格横向滚动 */
+    #simulationHistoryModal .modal-dialog {
+        margin: 0;
+    }
+
+    #simulationHistoryModal .modal-header {
+        padding: 12px;
+    }
+
+    #simulationHistoryModal .modal-body {
+        padding: 12px;
+        overflow-x: auto;
+    }
+
+    #simulationHistoryModal table {
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    /* 迷宫升级 / 神龛 弹窗：与房屋、成就保持一致的内边距 */
+    #labyrinthUpgradesModal .modal-body,
+    #guildBuffsModal .modal-body {
+        padding: 12px;
+    }
+
+    #labyrinthUpgradesModal .modal-fullscreen-sm-down .modal-body {
+        overflow-x: auto;
+    }
+
+    /* 非随机掉落物折叠：与上方结果留出间距 */
+    #noRngDropsAccordion {
+        margin-top: 6px;
     }
 }

@@ -419,7 +419,9 @@
 })();
 
 
-// R8-补：公会按钮/弹窗简体覆盖（兜底，独立于 locales）
+/* 2026-12-24 版已把 locales/zh 全量改为简体中文，以下兜底覆盖不再需要，
+   保留会导致语言切回 English 时公会文案仍是中文（因为移除了 data-i18n）。
+   如需恢复旧行为，取消注释即可。
 function applyGuildSimplified() {
     var map = {
         "common:guildCombatBuffs.title": "公会",
@@ -457,3 +459,4 @@ function applyGuildSimplified() {
     else document.addEventListener('DOMContentLoaded', function () { setTimeout(apply, 300); setTimeout(apply, 1500); setTimeout(apply, 4000); });
 }
 applyGuildSimplified();
+*/
