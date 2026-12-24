@@ -32,18 +32,33 @@ if (shrineStart < 0 || shrineEnd <= shrineStart) {
 }
 importer = `${importer.slice(0, shrineStart)}${shrinePatch}${importer.slice(shrineEnd)}`;
 importer = importer
+  .replace("let difficultyTier = 0;", "let difficultyTier;")
+  .replace("if (difficultyTier) {", 'if (difficultyTier != null && difficultyTier !== "") {')
+  .replace("Number(selectDifficulty.options[i].value) === difficultyTier",
+    "selectDifficulty.options[i].value === String(difficultyTier)")
+  .replace(
+    'if (!item.itemLocationHrid.includes("/item_locations/inventory")) {',
+    'if (item?.itemLocationHrid && item.count !== 0 && !item.itemLocationHrid.includes("/item_locations/inventory")) {',
+  )
+  .replace(
+    `const item = profile.profile.wearableItemMap[key];
+      playerObj.player.equipment.push({
+        itemLocationHrid: item.itemLocationHrid,`,
+    `const item = profile.profile.wearableItemMap[key];
+      if (!item?.itemHrid || item.count === 0) continue;
+      playerObj.player.equipment.push({
+        itemLocationHrid: item.itemLocationHrid || key,`,
+  )
   .replace(
     "playerObj.guildCombatBuffLevels = extractGuildCombatBuffLevels(characterObj);",
-    "applyGuildCombatBuffLevels(playerObj, characterObj);",
+    "applyCombatProfile(playerObj, characterObj, clientObj, characterObj.character.id);",
   )
   .replace(
     `playerObj.guildCombatBuffLevels = extractGuildCombatBuffLevels(
     profile.profile,
   );`,
-    `// Each teammate must use only that teammate's profile_shared shrine map.
-  // Missing profile shrine data stays at zero and is marked; never borrow the
-  // current character's or another party member's values.
-  applyGuildCombatBuffLevels(playerObj, profile.profile);`,
+    `// Only the matching profile_shared record can supply this teammate's bonuses.
+  applyCombatProfile(playerObj, profile.profile, clientObj, profile.characterID);`,
   );
 const storageKeys = [
   "init_character_data_saved_at",
@@ -71,8 +86,8 @@ importer = importer
 const metadata = `// ==UserScript==
 // @name         MWI 神龕模擬器橋接器
 // @namespace    https://github.com/szerra/mwi-shrine-combat-simulator
-// @version      1.0.3
-// @description  在遊戲內開啟神龕模擬器，並獨立擷取角色、隊伍、裝備、技能與神龕等級；不依賴 MWITools 或公會資料插件。
+// @version      1.0.5
+// @description  在遊戲內開啟神龕模擬器，匯入角色與隊友的裝備、技能、符石、迷宮升級和個人戰鬥神龕。
 // @author       Szerra adaptation; importer based on MWITools by bot7420, shykai, Stella
 // @license      CC-BY-NC-SA-4.0
 // @icon         https://www.milkywayidle.com/favicon.svg
@@ -102,7 +117,7 @@ const runtimeSupport = `
 (function () {
   "use strict";
 
-  const VERSION = "1.0.3";
+  const VERSION = "1.0.5";
   const PREFIX = "mwiShrineBridge_";
   const SIMULATOR_URL = "https://szerra.github.io/mwi-shrine-combat-simulator/";
   const GAME_SOCKET_HOSTS = [
@@ -263,14 +278,33 @@ ${importer}
       case "profile_shared":
         saveProfile(payload);
         break;
+      case "character_info_updated":
+        if (payload.characterInfo) {
+          updateCharacter((character) => {
+            character.characterInfo = payload.characterInfo;
+          });
+        }
+        break;
+      case "talismans_updated":
+        updateCharacter((character) => {
+          const talismans = new Map(
+            (character.characterTalismans ?? []).map(item => [String(item.id), item]),
+          );
+          for (const id of payload.deletedTalismanIds ?? []) talismans.delete(String(id));
+          for (const item of payload.endCharacterTalismans ?? []) {
+            if (item?.id != null) talismans.set(String(item.id), item);
+          }
+          character.characterTalismans = [...talismans.values()];
+        });
+        break;
       case "items_updated":
         updateCharacter((character) => {
           const updates = payload.endCharacterItems || payload.characterItems;
           character.characterItems = mergeByHrid(
-            character.characterItems,
+            character.characterItems ?? [],
             updates,
-            ["id", "characterItemID", "hash"],
-          );
+            ["hash", "id", "characterItemID"],
+          ).filter(item => item.count !== 0);
         });
         break;
       case "skills_updated":
@@ -284,12 +318,13 @@ ${importer}
           );
         });
         break;
+      case "party_updated":
       case "actions_updated":
         updateCharacter((character) => {
           if (Array.isArray(payload.characterActions)) {
             character.characterActions = payload.characterActions;
           }
-          if (payload.partyInfo) character.partyInfo = payload.partyInfo;
+          if ("partyInfo" in payload) character.partyInfo = payload.partyInfo;
         });
         break;
       case "house_rooms_updated":
@@ -318,6 +353,7 @@ ${importer}
         if (levels) {
           updateCharacter((character) => {
             character.characterGuildBuffLevelMap = levels;
+            if (payload.characterGuildBuffMap) character.characterGuildBuffMap = levels;
           });
         }
         break;
@@ -425,6 +461,7 @@ ${importer}
 
   if (pageWindow.__MWI_SHRINE_BRIDGE_TEST__) {
     pageWindow.__mwiShrineBridgeTestAPI = {
+      importDataForAmvoidguy,
       constructGroupExportObj,
       extractGuildCombatBuffLevels,
       inspectGuildCombatBuffLevels,

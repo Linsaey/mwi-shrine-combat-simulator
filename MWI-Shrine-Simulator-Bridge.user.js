@@ -1,22 +1,22 @@
 // ==UserScript==
-// @name         MWI 神龛模拟器桥接器
-// @namespace    https://github.com/Linsaey/mwi-shrine-combat-simulator
-// @version      1.0.3
-// @description  在游戏内开启神龛模拟器，并独立撷取角色、队伍、装备、技能与神龛等级；不依赖 MWITools 或公会资料插件。
+// @name         MWI 神龕模擬器橋接器
+// @namespace    https://github.com/szerra/mwi-shrine-combat-simulator
+// @version      1.0.5
+// @description  在遊戲內開啟神龕模擬器，匯入角色與隊友的裝備、技能、符石、迷宮升級和個人戰鬥神龕。
 // @author       Szerra adaptation; importer based on MWITools by bot7420, shykai, Stella
 // @license      CC-BY-NC-SA-4.0
 // @icon         https://www.milkywayidle.com/favicon.svg
-// @homepageURL  https://linsaey.github.io/mwi-shrine-combat-simulator/
-// @supportURL   https://github.com/Linsaey/mwi-shrine-combat-simulator/issues
-// @updateURL    https://linsaey.github.io/mwi-shrine-combat-simulator/MWI-Shrine-Simulator-Bridge.user.js
-// @downloadURL  https://linsaey.github.io/mwi-shrine-combat-simulator/MWI-Shrine-Simulator-Bridge.user.js
+// @homepageURL  https://szerra.github.io/mwi-shrine-combat-simulator/
+// @supportURL   https://github.com/szerra/mwi-shrine-combat-simulator/issues
+// @updateURL    https://szerra.github.io/mwi-shrine-combat-simulator/MWI-Shrine-Simulator-Bridge.user.js
+// @downloadURL  https://szerra.github.io/mwi-shrine-combat-simulator/MWI-Shrine-Simulator-Bridge.user.js
 // @match        https://www.milkywayidle.com/*
 // @match        https://milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
 // @match        https://milkywayidlecn.com/*
 // @match        https://test.milkywayidlecn.com/*
-// @match        https://linsaey.github.io/mwi-shrine-combat-simulator/*
+// @match        https://szerra.github.io/mwi-shrine-combat-simulator/*
 // @match        https://amvoidguy.github.io/MWICombatSimulatorTest/*
 // @match        http://127.0.0.1/*
 // @match        http://localhost/*
@@ -31,9 +31,9 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.0.3";
+  const VERSION = "1.0.5";
   const PREFIX = "mwiShrineBridge_";
-  const SIMULATOR_URL = "https://linsaey.github.io/mwi-shrine-combat-simulator/";
+  const SIMULATOR_URL = "https://szerra.github.io/mwi-shrine-combat-simulator/";
   const GAME_SOCKET_HOSTS = [
     "api.milkywayidle.com/ws",
     "api-test.milkywayidle.com/ws",
@@ -117,7 +117,7 @@ function updatePersistentImportButton(button, prefix) {
       : `${prefix} | Character ${characterTime}`
     : prefix;
   button.title = runtime.config.isZH
-    ? `资料不会自动过期。角色：${characterTime || "尚未载入"}；队友最旧：${profileTime || "无队友快取"}；战斗快照：${battleTime || "无"}。重新整理游戏页面才更新角色与队伍；重新开启队友名片才更新该队友。`
+    ? `資料不會自動過期。角色：${characterTime || "尚未載入"}；隊友最舊：${profileTime || "無隊友快取"}；戰鬥快照：${battleTime || "無"}。重新整理遊戲頁面才更新角色與隊伍；重新開啟隊友名片才更新該隊友。`
     : `Data does not expire automatically. Character: ${characterTime || "not loaded"}; oldest teammate: ${profileTime || "no teammate cache"}; battle snapshot: ${battleTime || "none"}. Refresh the game to update the character and party; reopen a teammate profile to update that teammate.`;
 }
 
@@ -217,11 +217,61 @@ function extractGuildCombatBuffLevels(source) {
   return inspectGuildCombatBuffLevels(source).levels;
 }
 
-function applyGuildCombatBuffLevels(playerObj, source) {
+const LABYRINTH_COMBAT_LEVELS = [
+  "labyrinthAttackSpeedLevel",
+  "labyrinthCastSpeedLevel",
+  "labyrinthCombatDamageLevel",
+  "labyrinthCriticalRateLevel",
+  "labyrinthExperienceLevel",
+];
+
+function exportCombatTalismans(talismans, characterID, client) {
+  const { maxSlotCount = 3, maxModifierCount = 4, maxGrade = 6 } = client.talismanInfo ?? {};
+  const type = "/talisman_types/combat";
+  const slots = new Map();
+  for (const talisman of talismans) {
+    if (talisman?.talismanTypeHrid !== type || !Array.isArray(talisman.modifiers)) continue;
+    if (talisman.characterID != null && String(talisman.characterID) !== String(characterID)) continue;
+    const slotIndex = Number(talisman.slotIndex);
+    if (!Number.isInteger(slotIndex) || slotIndex < 1 || slotIndex > maxSlotCount) continue;
+    const modifiers = [];
+    for (const modifier of talisman.modifiers.slice(0, maxModifierCount)) {
+      const hrid = modifier?.hrid;
+      const grade = Number(modifier?.grade);
+      if (typeof hrid !== "string" || !hrid.startsWith("/talisman_modifiers/")) continue;
+      if (!Number.isInteger(grade) || grade < 1 || grade > maxGrade) continue;
+      if (client.talismanModifierDetailMap && client.talismanModifierDetailMap[hrid]?.talismanTypeHrid !== type) continue;
+      modifiers.push({ hrid, grade });
+    }
+    if (modifiers.length) slots.set(slotIndex, { talismanTypeHrid: type, slotIndex, modifiers });
+  }
+  return [...slots.values()].sort((a, b) => a.slotIndex - b.slotIndex);
+}
+
+function applyCombatProfile(playerObj, source, client, characterID) {
   const shrineData = inspectGuildCombatBuffLevels(source);
   playerObj.guildCombatBuffLevels = shrineData.levels;
   playerObj.guildCombatBuffLevelsMissing = shrineData.missing;
   playerObj.guildCombatBuffLevelsSource = shrineData.source;
+  if (shrineData.foundAnyLevel) {
+    playerObj.guildBuffs = Object.fromEntries(
+      Object.entries(shrineData.levels)
+        .filter(([, level]) => level > 0)
+        .map(([key, level]) => [`/guild_buffs/${key}_combat`, level]),
+    );
+  }
+
+  const talismans = source.characterTalismans ?? source.slottedTalismans;
+  if (Array.isArray(talismans)) {
+    playerObj.player.slottedTalismans = exportCombatTalismans(talismans, characterID, client);
+  }
+
+  const labyrinth = {};
+  for (const key of LABYRINTH_COMBAT_LEVELS) {
+    const level = Number(source.characterInfo?.[key] ?? source.labyrinth?.[key]);
+    if (Number.isInteger(level) && level > 0 && level <= 12) labyrinth[key] = level;
+  }
+  if (Object.keys(labyrinth).length) playerObj.labyrinth = labyrinth;
 }
 
 function getStoredBattleForRoster(partyCharacterIDs) {
@@ -259,21 +309,21 @@ function addImportButtonForAmvoidguy() {
       button.id = "buttonMWIShrineBridgeImport";
       updatePersistentImportButton(
         button,
-        runtime.config.isZH ? "单人/组队汇入" : "Import solo/group",
+        runtime.config.isZH ? "單人/組隊匯入" : "Import solo/group",
       );
       button.style.padding = "5px";
       button.onclick = async function () {
         console.log(
           runtime.config.isZH
-            ? "[MWI 神龛桥接器] 已点击战斗模拟器汇入按钮。"
-            : "[MWI 神龛桥接器] Combat simulator import button clicked.",
+            ? "[MWI 神龕橋接器] 已點擊戰鬥模擬器匯入按鈕。"
+            : "[MWI 神龕橋接器] Combat simulator import button clicked.",
         );
         const getPriceButton = document.querySelector(`button#buttonGetPrices`);
         if (getPriceButton) {
           console.log(
             runtime.config.isZH
-              ? "[MWI 神龛桥接器] 正在重新整理战斗模拟器价格。"
-              : "[MWI 神龛桥接器] Refreshing combat simulator prices.",
+              ? "[MWI 神龕橋接器] 正在重新整理戰鬥模擬器價格。"
+              : "[MWI 神龕橋接器] Refreshing combat simulator prices.",
           );
           getPriceButton.click();
         }
@@ -282,7 +332,7 @@ function addImportButtonForAmvoidguy() {
           !GM_getValue("mwiShrineBridge_init_client_data", "")
         ) {
           button.textContent = runtime.config.isZH
-            ? "请先重新整理游戏页面"
+            ? "請先重新整理遊戲頁面"
             : "Refresh the game page first";
           button.style.backgroundColor = "#b02a37";
           return false;
@@ -292,12 +342,12 @@ function addImportButtonForAmvoidguy() {
         } catch (error) {
           console.error(
             runtime.config.isZH
-              ? "MWI 神龛桥接器汇入失败"
+              ? "MWI 神龕橋接器匯入失敗"
               : "MWI Shrine Bridge import failed",
             error,
           );
           button.textContent = runtime.config.isZH
-            ? "汇入失败，请重新整理游戏后再试"
+            ? "匯入失敗，請重新整理遊戲後再試"
             : "Import failed; refresh the game and retry";
           button.style.backgroundColor = "#b02a37";
         }
@@ -362,12 +412,12 @@ async function importDataForAmvoidguy(button) {
       }
     }
 
-    if (difficultyTier) {
+    if (difficultyTier != null && difficultyTier !== "") {
       const selectDifficulty = document.querySelector(
         `select#selectDifficulty`,
       );
       for (let i = 0; i < selectDifficulty.options.length; i++) {
-        if (Number(selectDifficulty.options[i].value) === difficultyTier) {
+        if (selectDifficulty.options[i].value === String(difficultyTier)) {
           selectDifficulty.options[i].selected = true;
           break;
         }
@@ -415,7 +465,7 @@ async function importDataForAmvoidguy(button) {
 
   updatePersistentImportButton(
     button,
-    runtime.config.isZH ? "已汇入" : "Imported",
+    runtime.config.isZH ? "已匯入" : "Imported",
   );
   if (!isParty) {
     setTimeout(() => {
@@ -460,7 +510,7 @@ function constructGroupExportObj() {
   const importedPlayerPositions = [false, false, false, false, false];
   let zone = "/actions/combat/fly";
   let isZoneDungeon = false;
-  let difficultyTier = 0;
+  let difficultyTier;
 
   if (!characterObj?.partyInfo?.partySlotMap) {
     exportObj[1] = JSON.stringify(
@@ -503,8 +553,8 @@ function constructGroupExportObj() {
           if (profileList.length !== 1) {
             console.log(
               runtime.config.isZH
-                ? `[MWI 神龛桥接器] 找不到角色 ${member.characterID} 的已保存资料。`
-                : `[MWI 神龛桥接器] Cannot find a saved profile for character ${member.characterID}.`,
+                ? `[MWI 神龕橋接器] 找不到角色 ${member.characterID} 的已保存资料。`
+                : `[MWI 神龕橋接器] Cannot find a saved profile for character ${member.characterID}.`,
             );
             playerIDs[i - 1] = runtime.config.isZH
               ? "需要点开资料"
@@ -583,7 +633,7 @@ function constructSelfPlayerExportObjFromInitCharacterData(
   // Items
   playerObj.player.equipment = [];
   for (const item of characterObj.characterItems) {
-    if (!item.itemLocationHrid.includes("/item_locations/inventory")) {
+    if (item?.itemLocationHrid && item.count !== 0 && !item.itemLocationHrid.includes("/item_locations/inventory")) {
       playerObj.player.equipment.push({
         itemLocationHrid: item.itemLocationHrid,
         itemHrid: item.itemHrid,
@@ -686,7 +736,7 @@ function constructSelfPlayerExportObjFromInitCharacterData(
       achievement.isCompleted;
   }
 
-  applyGuildCombatBuffLevels(playerObj, characterObj);
+  applyCombatProfile(playerObj, characterObj, clientObj, characterObj.character.id);
 
   return playerObj;
 }
@@ -723,8 +773,9 @@ function constructPlayerExportObjFromStoredProfile(
   if (profile.profile.wearableItemMap) {
     for (const key in profile.profile.wearableItemMap) {
       const item = profile.profile.wearableItemMap[key];
+      if (!item?.itemHrid || item.count === 0) continue;
       playerObj.player.equipment.push({
-        itemLocationHrid: item.itemLocationHrid,
+        itemLocationHrid: item.itemLocationHrid || key,
         itemHrid: item.itemHrid,
         enhancementLevel: item.enhancementLevel,
       });
@@ -921,10 +972,8 @@ function constructPlayerExportObjFromStoredProfile(
       achievement.isCompleted;
   }
 
-  // Each teammate must use only that teammate's profile_shared shrine map.
-  // Missing profile shrine data stays at zero and is marked; never borrow the
-  // current character's or another party member's values.
-  applyGuildCombatBuffLevels(playerObj, profile.profile);
+  // Only the matching profile_shared record can supply this teammate's bonuses.
+  applyCombatProfile(playerObj, profile.profile, clientObj, profile.characterID);
 
   return playerObj;
 }
@@ -959,7 +1008,7 @@ function constructPlayerExportObjFromStoredProfile(
       return true;
     } catch (error) {
       console.warn(
-        "[MWI 神龛桥接器 " + VERSION + "] 无法读取游戏共用资料快取",
+        "[MWI 神龕橋接器 " + VERSION + "] 無法讀取遊戲共用資料快取",
         error,
       );
       return false;
@@ -1071,14 +1120,33 @@ function constructPlayerExportObjFromStoredProfile(
       case "profile_shared":
         saveProfile(payload);
         break;
+      case "character_info_updated":
+        if (payload.characterInfo) {
+          updateCharacter((character) => {
+            character.characterInfo = payload.characterInfo;
+          });
+        }
+        break;
+      case "talismans_updated":
+        updateCharacter((character) => {
+          const talismans = new Map(
+            (character.characterTalismans ?? []).map(item => [String(item.id), item]),
+          );
+          for (const id of payload.deletedTalismanIds ?? []) talismans.delete(String(id));
+          for (const item of payload.endCharacterTalismans ?? []) {
+            if (item?.id != null) talismans.set(String(item.id), item);
+          }
+          character.characterTalismans = [...talismans.values()];
+        });
+        break;
       case "items_updated":
         updateCharacter((character) => {
           const updates = payload.endCharacterItems || payload.characterItems;
           character.characterItems = mergeByHrid(
-            character.characterItems,
+            character.characterItems ?? [],
             updates,
-            ["id", "characterItemID", "hash"],
-          );
+            ["hash", "id", "characterItemID"],
+          ).filter(item => item.count !== 0);
         });
         break;
       case "skills_updated":
@@ -1092,12 +1160,13 @@ function constructPlayerExportObjFromStoredProfile(
           );
         });
         break;
+      case "party_updated":
       case "actions_updated":
         updateCharacter((character) => {
           if (Array.isArray(payload.characterActions)) {
             character.characterActions = payload.characterActions;
           }
-          if (payload.partyInfo) character.partyInfo = payload.partyInfo;
+          if ("partyInfo" in payload) character.partyInfo = payload.partyInfo;
         });
         break;
       case "house_rooms_updated":
@@ -1126,6 +1195,7 @@ function constructPlayerExportObjFromStoredProfile(
         if (levels) {
           updateCharacter((character) => {
             character.characterGuildBuffLevelMap = levels;
+            if (payload.characterGuildBuffMap) character.characterGuildBuffMap = levels;
           });
         }
         break;
@@ -1138,7 +1208,7 @@ function constructPlayerExportObjFromStoredProfile(
     try {
       handleGamePayload(JSON.parse(value));
     } catch {
-      // 非 JSON 游戏讯息不属于桥接资料。
+      // 非 JSON 遊戲訊息不屬於橋接資料。
     }
   }
 
@@ -1146,7 +1216,7 @@ function constructPlayerExportObjFromStoredProfile(
     if (pageWindow.__mwiShrineBridgeSocketHookV1) return;
     const descriptor = Object.getOwnPropertyDescriptor(pageWindow.MessageEvent.prototype, "data");
     if (!descriptor?.get) {
-      console.warn("[MWI 神龛桥接器 " + VERSION + "] 找不到 MessageEvent.data getter");
+      console.warn("[MWI 神龕橋接器 " + VERSION + "] 找不到 MessageEvent.data getter");
       return;
     }
     const previousGet = descriptor.get;
@@ -1179,7 +1249,7 @@ function constructPlayerExportObjFromStoredProfile(
     ]) {
       GM_setValue(PREFIX + key, key === "profile_export_list" ? "[]" : "");
     }
-    console.info("[MWI 神龛桥接器] 已清除桥接器自己的快取；公会资料未变更。");
+    console.info("[MWI 神龕橋接器] 已清除橋接器自己的快取；公會資料未變更。");
   }
 
   function openShrineSimulator() {
@@ -1209,7 +1279,7 @@ function constructPlayerExportObjFromStoredProfile(
     link.style.color = runtime.config.SCRIPT_COLOR_MAIN;
     link.style.cursor = "pointer";
     link.textContent = runtime.config.isZH
-      ? "神龛战斗模拟器"
+      ? "神龕戰鬥模擬器"
       : "Shrine Combat Simulator";
     link.addEventListener("click", openShrineSimulator);
     link.addEventListener("keydown", (event) => {
@@ -1233,6 +1303,7 @@ function constructPlayerExportObjFromStoredProfile(
 
   if (pageWindow.__MWI_SHRINE_BRIDGE_TEST__) {
     pageWindow.__mwiShrineBridgeTestAPI = {
+      importDataForAmvoidguy,
       constructGroupExportObj,
       extractGuildCombatBuffLevels,
       inspectGuildCombatBuffLevels,
@@ -1244,10 +1315,10 @@ function constructPlayerExportObjFromStoredProfile(
   }
 
   GM_registerMenuCommand(
-    runtime.config.isZH ? "开启神龛战斗模拟器" : "Open Shrine Combat Simulator",
+    runtime.config.isZH ? "開啟神龕戰鬥模擬器" : "Open Shrine Combat Simulator",
     openShrineSimulator,
   );
-  GM_registerMenuCommand("清除神龛模拟器桥接快取", clearBridgeCache);
+  GM_registerMenuCommand("清除神龕模擬器橋接快取", clearBridgeCache);
 
   const host = location.hostname.toLowerCase();
   const isGame = host.includes("milkywayidle");
@@ -1255,7 +1326,7 @@ function constructPlayerExportObjFromStoredProfile(
     installClientDataBootstrap();
     installSocketHook();
     installGameSimulatorEntry();
-    console.info("[MWI 神龛桥接器] " + VERSION + " 已开始读取游戏资料");
+    console.info("[MWI 神龕橋接器] " + VERSION + " 已開始讀取遊戲資料");
   } else {
     addImportButtonForAmvoidguy();
   }
