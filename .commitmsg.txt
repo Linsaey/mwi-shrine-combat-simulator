@@ -1,0 +1,9 @@
+fix: dungeon sim stuck at 0% — move ux-guard.js to site root
+
+- webpack auto publicPath picks the last <script> with an absolute src. With
+  ux-guard.js under js/, worker chunks resolved to /js/2.bundle.js (404), the
+  Worker was created but crashed immediately, so clicking "Start Simulation"
+  left the progress bar empty forever.
+- Move ux-guard.js next to bundle.js and document the constraint in its header.
+- Keep the guard features: non-blocking toast instead of native alert(),
+  block start when no player is selected, warn when "simulate dungeon" is off.
